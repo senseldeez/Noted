@@ -50,6 +50,10 @@ pub enum Action {
     Redo,
     /// A block-menu action on the block starting at this line of the open note.
     Block(crate::editor::BlockOp, usize),
+    /// Open the compare view for the note's sync conflict copy.
+    ReviewConflict(PathBuf),
+    CloseConflict,
+    SaveConflict,
 }
 
 pub struct MenuItem {
@@ -134,6 +138,9 @@ pub struct App {
     /// look, and when we last looked.
     watch: Option<(PathBuf, Option<(std::time::SystemTime, u64)>, bool)>,
     watch_at: f64,
+    /// The open compare view for a sync conflict, over its note.
+    pub resolve: Option<crate::conflicts::Review>,
+    conflict_at: f64,
 }
 
 impl App {
@@ -163,6 +170,8 @@ impl App {
             view_at: -1.0,
             watch: None,
             watch_at: 0.0,
+            resolve: None,
+            conflict_at: 0.0,
         }
     }
 
@@ -193,6 +202,24 @@ impl App {
             self.stack.push(Screen::Folder(self.root.clone()));
         }
         self.selected.retain(|p| tree.find(p).is_some());
+        if self.resolve.as_ref().map(|r| !matches!(self.stack.last(), Some(Screen::Note(p)) if *p == r.note)).unwrap_or(false) {
+            self.resolve = None;
+        }
+        let merged: Vec<String> = crate::store::MERGED.lock().map(|mut m| std::mem::take(&mut *m)).unwrap_or_default();
+        match merged.as_slice() {
+            [] => {}
+            [one] => self.toast = Some((format!("Merged sync changes into \"{one}\""), 0.0)),
+            many => self.toast = Some((format!("Merged sync changes into {} notes", many.len()), 0.0)),
+        }
+    }
+
+    /// Open the compare view for `p`, after merging whatever merges on its own.
+    fn review_conflict(&mut self, p: &Path) {
+        if let Some(dir) = p.parent() {
+            crate::conflicts::resolve_in(dir);
+        }
+        self.resolve = crate::conflicts::review(p);
+        self.reload();
     }
 
     pub fn toast(&mut self, msg: impl Into<String>, now: f64) {
@@ -289,11 +316,37 @@ impl App {
                 }
             }
             Action::Read => self.close_editor(),
+            Action::ReviewConflict(p) => {
+                if self.editing() {
+                    self.close_editor()
+                }
+                if !matches!(self.top(), Screen::Note(x) if *x == p) {
+                    self.stack.push(Screen::Note(p.clone()));
+                }
+                self.review_conflict(&p);
+            }
+            Action::CloseConflict => {
+                self.resolve = None;
+                self.reload();
+            }
+            Action::SaveConflict => {
+                if let Some(r) = self.resolve.take() {
+                    if !crate::conflicts::apply(&r) {
+                        self.toast("The note changed meanwhile. Showing it again.", now);
+                    }
+                    // The next copy of the same note, if any.
+                    self.review_conflict(&r.note);
+                }
+            }
             Action::Block(op, line) => {
                 if let Some(e) = &mut self.editor {
                     let folds = self.folds.get(&e.path).cloned().unwrap_or_default();
                     e.block_op(ctx, op, line, &folds);
                 }
+            }
+            Action::Back if self.resolve.is_some() => {
+                self.resolve = None;
+                self.reload();
             }
             Action::Back => {
                 if !self.selected.is_empty() {
@@ -1453,6 +1506,9 @@ impl eframe::App for App {
         body_ui.set_clip_rect(body.intersect(stage));
         match &top {
             Screen::Folder(dir) => crate::grid::show(self, &mut body_ui, dir.clone()),
+            Screen::Note(p) if self.resolve.as_ref().map(|r| r.note == *p).unwrap_or(false) => {
+                crate::resolve::show(self, &mut body_ui)
+            }
             Screen::Note(p) => {
                 if self.editing() {
                     crate::editor::show(self, &mut body_ui)
@@ -1485,6 +1541,7 @@ impl eframe::App for App {
         }
 
         self.watch_note(&ctx, now);
+        self.watch_conflicts(now);
 
         for a in std::mem::take(&mut self.actions) {
             self.run(&ctx, a);
@@ -1494,6 +1551,32 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// While a note is open, merge in sync conflict copies of it that merge cleanly. The note
+    /// open in the editor is left alone (its copies wait), so autosave can't race a merge.
+    fn watch_conflicts(&mut self, now: f64) {
+        let editing = if self.editing() { self.editor.as_ref().map(|e| e.path.clone()) } else { None };
+        if let Ok(mut g) = crate::conflicts::EDITING.lock() {
+            *g = editing.clone();
+        }
+        if editing.is_some() || self.resolve.is_some() || now - self.conflict_at < 4.0 {
+            return;
+        }
+        self.conflict_at = now;
+        let Screen::Note(p) = self.top().clone() else { return };
+        let Some(dir) = p.parent() else { return };
+        let had = self.tree.find(&p).map(|i| i.conflict).unwrap_or(false);
+        if had || !crate::conflicts::copies_of(&p).is_empty() {
+            let (left, merged) = crate::conflicts::resolve_in(dir);
+            let has = left.contains(&crate::store::file_name(&p));
+            if !merged.is_empty() || has != had {
+                if let Ok(mut m) = crate::store::MERGED.lock() {
+                    m.extend(merged)
+                }
+                self.reload();
+            }
+        }
+    }
+
     /// Follow the open note on disk, so edits synced in from another device (Google Drive and
     /// the like) show up live, in the reader and in the editor.
     fn watch_note(&mut self, ctx: &egui::Context, now: f64) {

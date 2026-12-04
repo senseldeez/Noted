@@ -52,6 +52,7 @@ import app.noted.ui.FolderScreen
 import app.noted.ui.NoteScreen
 import app.noted.ui.NotedTheme
 import app.noted.ui.PillButton
+import app.noted.ui.ResolveScreen
 import app.noted.ui.SearchScreen
 import java.io.File
 
@@ -103,6 +104,7 @@ fun App(vm: AppViewModel) {
                 is Screen.Folder -> FolderScreen(vm, screen.dir)
                 is Screen.Note -> NoteScreen(vm, screen)
                 Screen.Search -> SearchScreen(vm)
+                is Screen.Resolve -> ResolveScreen(vm, screen.file)
             }
         }
     }
@@ -113,6 +115,7 @@ private fun Screen.stateKey(): String = when (this) {
     is Screen.Folder -> "folder:" + dir.absolutePath
     is Screen.Note -> "note:" + file.absolutePath + editing
     Screen.Search -> "search"
+    is Screen.Resolve -> "resolve:" + file.absolutePath
 }
 
 /** Turns a SAF tree uri (primary:Documents/Notes) into a real path. */

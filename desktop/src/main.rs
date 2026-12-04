@@ -1,12 +1,14 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 mod app;
 mod blocks;
+mod conflicts;
 mod editor;
 mod grid;
 mod hang;
 mod icons;
 mod md;
 mod reader;
+mod resolve;
 mod store;
 mod theme;
 mod widgets;
