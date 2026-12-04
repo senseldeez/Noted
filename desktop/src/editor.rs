@@ -3,6 +3,7 @@
 use crate::app::{Action, App};
 use crate::icons::{self, Icon};
 use crate::blocks;
+use crate::lists;
 use crate::md::{self, Block};
 use crate::reader::{self, format_for};
 use crate::store::{self, Item};
@@ -181,9 +182,9 @@ impl Editor {
     }
 
     /// Replace the whole text as one undo step, with the cursor at `cursor`.
-    /// Numbered lists are counted again first. Returns where the cursor ended up.
+    /// The numbered lists the change touched are counted again first. Returns where the cursor ended up.
     fn replace_text(&mut self, ctx: &egui::Context, text: String, cursor: (usize, usize)) -> (usize, usize) {
-        let (text, cursor) = blocks::renumbered(&text, cursor);
+        let (text, cursor) = lists::renumber_after_edit(&self.text, &text, cursor);
         if text == self.text {
             return cursor;
         }
@@ -595,9 +596,10 @@ fn enter_continues(text: &mut String, at: usize) -> Option<usize> {
         text.replace_range(ls..le, "");
         return Some(char_at(text, ls));
     }
-    let ins = format!("\n{next}");
-    text.insert_str(b, &ins);
-    Some(at + ins.chars().count())
+    // The text after the cursor moves to the new item, without the space it started with.
+    let tail = text[b..le].len() - text[b..le].trim_start_matches([' ', '\t']).len();
+    text.replace_range(b..b + tail, &format!("\n{next}"));
+    Some(at + 1 + next.chars().count())
 }
 
 /* ---------- slash menu ---------- */
@@ -2071,10 +2073,19 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     }
 
     // Undo history: one step per pause in typing, per word, and per command.
-    let end_sel = egui::text_edit::TextEditState::load(&ctx, id)
+    let mut end_sel = egui::text_edit::TextEditState::load(&ctx, id)
         .and_then(|s| s.cursor.char_range())
         .map(|r| (r.secondary.index.0, r.primary.index.0))
         .unwrap_or((post_cursor, post_cursor));
+    // Every edit keeps the numbered lists it touched counted in order (see lists.rs).
+    if e.text != e.snap.text {
+        let (t, sel) = lists::renumber_after_edit(&e.snap.text, &e.text, end_sel);
+        if t != e.text {
+            e.text = t;
+            set_cursor(&ctx, id, sel.0, sel.1);
+            end_sel = sel;
+        }
+    }
     if e.text != e.snap.text {
         let pc = end_sel.1;
         let ws = pc > 0 && e.text.chars().nth(pc - 1).map(|c| c.is_whitespace()).unwrap_or(false);
@@ -2157,6 +2168,12 @@ mod tests {
         let mut t = "9. x".to_string();
         enter_continues(&mut t, 4);
         assert_eq!(t, "9. x\n10. ");
+        // Enter inside an item's text splits it; before the marker it does nothing special.
+        let mut t = "1. hello world\n2. b".to_string();
+        assert_eq!(enter_continues(&mut t, 8), Some(12));
+        assert_eq!(t, "1. hello\n2. world\n2. b");
+        let mut t = "1. a".to_string();
+        assert_eq!(enter_continues(&mut t, 0), None);
     }
     #[test]
     fn menu() {

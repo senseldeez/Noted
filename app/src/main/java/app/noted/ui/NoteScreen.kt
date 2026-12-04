@@ -311,7 +311,9 @@ private fun EditScreen(vm: AppViewModel, file: File, cursor: Int?) {
 
     fun change(next: TextFieldValue, force: Boolean = false) {
         val prev = value ?: return
-        val fixed = if (force) next else Ops.afterChange(prev, next)
+        val smart = if (force) next else Ops.afterChange(prev, next)
+        // Every edit keeps the numbered lists it touched counted in order.
+        val fixed = if (smart.text == prev.text) smart else withListsRenumbered(prev.text, smart)
         history?.record(prev, fixed, force)
         value = fixed
     }
