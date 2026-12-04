@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -12,7 +13,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.noted.data.Conflicts
 import app.noted.data.Entry
+import app.noted.data.SyncBase
 import app.noted.data.Store
 import app.noted.data.removeMdExtension
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +29,8 @@ sealed class Screen {
     /** [cursor]: where to put the caret when opening the editor (null = end of note). */
     data class Note(val file: File, val editing: Boolean = false, val cursor: Int? = null) : Screen()
     data object Search : Screen()
+    /** Compare view for a note's sync conflict copy. */
+    data class Resolve(val file: File) : Screen()
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -50,6 +55,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        SyncBase.dir = app.filesDir
+        Conflicts.onMerged = { name ->
+            viewModelScope.launch(Dispatchers.Main) {
+                Toast.makeText(getApplication(), "Merged sync changes into \"$name\"", Toast.LENGTH_SHORT).show()
+            }
+        }
         resetStack()
     }
 

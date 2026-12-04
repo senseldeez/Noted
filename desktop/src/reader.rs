@@ -578,6 +578,12 @@ pub fn show(app: &mut App, ui: &mut Ui, path: PathBuf) {
         r.w = w;
         r.avail = avail;
         ui.add_space(8.0);
+        if item.conflict {
+            if let Some(a) = crate::resolve::bar(ui, r.x0, w, &path) {
+                app.actions.push(a);
+            }
+            ui.add_space(8.0);
+        }
         if !crate::editor::starts_with_h1(&text) {
             let mut tj = widgets::simple_job(&item.name, xbold(30.0), WHITE, w, 0);
             tj.sections[0].format.line_height = Some(36.0);

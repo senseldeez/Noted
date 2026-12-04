@@ -53,7 +53,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.noted.AppViewModel
 import app.noted.Screen
+import app.noted.data.Conflicts
 import app.noted.data.Store
+import app.noted.data.SyncBase
 import app.noted.data.removeMdExtension
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -80,8 +82,40 @@ private suspend fun watchFile(f: File, onChange: (String) -> Unit) {
     }
 }
 
-private fun readSafe(f: File): String = try { f.readText() } catch (e: Exception) { "" }
-private fun writeSafe(f: File, s: String) = try { f.writeText(s); true } catch (e: Exception) { false }
+private fun readSafe(f: File): String = try { f.readText().also { SyncBase.saw(f, it) } } catch (e: Exception) { "" }
+private fun writeSafe(f: File, s: String) = try { f.writeText(s); SyncBase.wrote(f, s); true } catch (e: Exception) { false }
+
+/**
+ * While a note is open, merge in any sync conflict copies of it that merge cleanly (unless
+ * [auto] is off) and report whether some still need the compare view.
+ */
+private suspend fun watchConflicts(f: File, auto: Boolean, onState: (Boolean) -> Unit) {
+    while (true) {
+        val open = withContext(Dispatchers.IO) {
+            val dir = f.parentFile ?: return@withContext false
+            if (auto) f.name in Conflicts.resolveIn(dir).first else Conflicts.copiesOf(f).isNotEmpty()
+        }
+        onState(open)
+        delay(4000)
+    }
+}
+
+/** Bar under the header when a conflict copy of this note needs a look. */
+@Composable
+private fun ConflictBar(onReview: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 4.dp)
+            .clip(RoundedCornerShape(16.dp)).background(C.Pill)
+            .clickable(onClickLabel = "Review sync conflict", onClick = onReview)
+            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Changed on another device too", fontSize = 13.sp, color = C.Text2, modifier = Modifier.weight(1f))
+        Box(Modifier.clip(RoundedCornerShape(14.dp)).background(C.White).padding(horizontal = 14.dp, vertical = 7.dp)) {
+            Text("Review", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = C.Black)
+        }
+    }
+}
 
 private fun startsWithH1(src: String): Boolean =
     src.lineSequence().firstOrNull { it.isNotBlank() }?.let { classifyLine(it).let { i -> i.kind == LineKind.HEADING && i.level == 1 } } == true
@@ -111,8 +145,11 @@ private fun ReadScreen(vm: AppViewModel, file: File) {
     LaunchedEffect(file) {
         watchFile(file) { disk ->
             if (disk != text) { text = disk; modified = file.lastModified() }
+            SyncBase.saw(file, disk)
         }
     }
+    var conflict by remember(file) { mutableStateOf(false) }
+    LaunchedEffect(file) { watchConflicts(file, auto = true) { conflict = it } }
     val root = vm.root
     val folderName = file.parentFile?.let { if (it == root) "Noted" else it.name } ?: ""
 
@@ -130,6 +167,7 @@ private fun ReadScreen(vm: AppViewModel, file: File) {
                     Menu(menu, { menu = false }, listOf("Rename" to { dialog = "rename" }, "Delete" to { dialog = "delete" }))
                 }
             }
+            if (conflict) ConflictBar { vm.push(Screen.Resolve(file)) }
             val t = text ?: return@Column
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -228,8 +266,12 @@ private fun EditScreen(vm: AppViewModel, file: File, cursor: Int?) {
         saved = t
     }
     val latest by rememberUpdatedState(value?.text)
+    var conflict by remember(file) { mutableStateOf(false) }
+    LaunchedEffect(file) { watchConflicts(file, auto = false) { conflict = it } }
     DisposableEffect(file) {
+        Conflicts.editing = file.absolutePath
         onDispose {
+            if (Conflicts.editing == file.absolutePath) Conflicts.editing = null
             val t = latest
             if (t != null && t != saved) Thread { writeSafe(file, t) }.start()
         }
@@ -240,6 +282,7 @@ private fun EditScreen(vm: AppViewModel, file: File, cursor: Int?) {
     LaunchedEffect(file) {
         watchFile(file) { disk ->
             if (disk == saved) return@watchFile
+            SyncBase.saw(file, disk)
             val cur = value ?: return@watchFile
             val (merged, c1) = mergeNote(saved, cur.text, disk, cur.selection.end)
             val (_, c0) = mergeNote(saved, cur.text, disk, cur.selection.start)
@@ -294,6 +337,7 @@ private fun EditScreen(vm: AppViewModel, file: File, cursor: Int?) {
             ReadButton { done() }
         }
         if (v == null) return@Column
+        if (conflict) ConflictBar { save { vm.replaceTop(Screen.Note(file, editing = false)); vm.push(Screen.Resolve(file)) } }
         Column(
             Modifier.weight(1f).fillMaxWidth()
                 .onGloballyPositioned { viewport = it.boundsInWindow() }

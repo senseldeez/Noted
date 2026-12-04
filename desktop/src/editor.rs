@@ -1,6 +1,6 @@
 //! Live-preview editor: markdown is styled in place, syntax only shows on the line being
 //! edited, which sits on a rounded grey pill. Slash menu, toolbar and list shortcuts.
-use crate::app::App;
+use crate::app::{Action, App};
 use crate::icons::{self, Icon};
 use crate::blocks;
 use crate::md::{self, Block};
@@ -996,6 +996,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let Some(path) = app.editor.as_ref().map(|e| e.path.clone()) else { return };
     let folds: HashSet<String> = app.folds.get(&path).cloned().unwrap_or_default();
     let mut fold_toggle: Option<String> = None;
+    let conflict = app.tree.find(&path).map(|i| i.conflict).unwrap_or(false);
+    let mut conflict_act: Option<Action> = None;
     let e = app.editor.as_mut().unwrap();
     let id = editor_id(&e.path);
     let rect = ui.max_rect();
@@ -1305,6 +1307,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         let (left, w) = reader::column(avail);
         let x0 = ui.max_rect().min.x + left;
         ui.add_space(8.0);
+        if conflict {
+            conflict_act = crate::resolve::bar(ui, x0, w, &path);
+            ui.add_space(8.0);
+        }
         if let Some(t) = &title {
             let mut tj = widgets::simple_job(t, xbold(30.0), WHITE, w, 0);
             tj.sections[0].format.line_height = Some(36.0);
@@ -2086,7 +2092,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     e.had_focus = ctx.memory(|m| m.has_focus(id));
 
     if let Some((hr, line)) = menu_req {
-        use crate::app::{mi, sep, Action, MenuAt};
+        use crate::app::{mi, sep, MenuAt};
         let b = |op| Action::Block(op, line);
         let items = vec![
             mi(Icon::Cut, "Cut", "", b(BlockOp::Cut)),
@@ -2109,6 +2115,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         }
         store::save_folds(&app.folds);
         ctx.request_repaint();
+    }
+    if let Some(a) = conflict_act {
+        app.actions.push(a);
     }
 }
 

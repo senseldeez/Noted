@@ -441,6 +441,7 @@ private fun Card(e: Entry, highlighted: Boolean, modifier: Modifier, raised: Boo
             Text(if (e.childCount == 1) "1 item" else "${e.childCount} items", fontSize = 11.sp, color = C.Muted)
         } else {
             NotePreview(e.preview, e.title)
+            if (e.conflict) ConflictBadge()
         }
     }
 }
@@ -522,4 +523,14 @@ private fun androidx.compose.foundation.layout.RowScope.BarAction(icon: androidx
         Spacer(Modifier.height(2.dp))
         Text(label, fontSize = 11.sp, color = C.Text2)
     }
+}
+
+/** Small outlined tag on a note card: a sync conflict copy is waiting to be reviewed. */
+@Composable
+private fun ConflictBadge() {
+    Text(
+        "Sync conflict", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = C.White,
+        modifier = Modifier.clip(RoundedCornerShape(10.dp)).border(1.5.dp, C.White, RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
 }

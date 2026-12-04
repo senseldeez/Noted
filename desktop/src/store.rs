@@ -36,6 +36,8 @@ pub struct Item {
     pub mtime: f64,
     pub pinned: bool,
     pub children: Vec<Item>,
+    /// Notes: a sync conflict copy is waiting to be reviewed.
+    pub conflict: bool,
 }
 
 impl Item {
@@ -170,6 +172,13 @@ fn replace_in_meta(dir: &Path, old: &str, new: Option<&str>) {
 
 /// Folder tree, ordered like Store.list: pinned (in pin order), new items by date, then manual order.
 pub fn scan(dir: &Path) -> Item {
+    // Merge sync conflict copies that merge cleanly; the rest stay hidden behind their note.
+    let (conflicts, merged) = crate::conflicts::resolve_in(dir);
+    if !merged.is_empty() {
+        if let Ok(mut m) = MERGED.lock() {
+            m.extend(merged)
+        }
+    }
     let meta = read_meta(dir);
     let mut kids = Vec::new();
     if let Ok(rd) = fs::read_dir(dir) {
@@ -185,8 +194,9 @@ pub fn scan(dir: &Path) -> Item {
                 sub.mtime = mtime(&p);
                 sub.pinned = meta.pinned.contains(&name);
                 kids.push(sub);
-            } else if ft.is_file() && is_note(&name) {
+            } else if ft.is_file() && is_note(&name) && !crate::conflicts::is_copy(&p) {
                 let text = fs::read_to_string(&p).unwrap_or_default();
+                crate::conflicts::saw(&p, &text);
                 kids.push(Item {
                     kind: Kind::Note,
                     name: strip_ext(&name),
@@ -196,6 +206,7 @@ pub fn scan(dir: &Path) -> Item {
                     mtime: mtime(&p),
                     pinned: meta.pinned.contains(&name),
                     children: vec![],
+                    conflict: conflicts.contains(&name),
                 });
             }
         }
@@ -230,8 +241,12 @@ pub fn scan(dir: &Path) -> Item {
         mtime: 0.0,
         pinned: false,
         children,
+        conflict: false,
     }
 }
+
+/// Notes that had a sync conflict copy merged in on their own since the last look.
+pub static MERGED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn unique(dir: &Path, base: &str, ext: &str) -> PathBuf {
     let mut f = dir.join(format!("{base}{ext}"));
@@ -256,7 +271,24 @@ pub fn create_folder(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
 }
 
 pub fn write(p: &Path, text: &str) -> std::io::Result<()> {
-    fs::write(p, text)
+    fs::write(p, text)?;
+    crate::conflicts::wrote(p, text);
+    Ok(())
+}
+
+/// Conflict copies follow their note when it's renamed or moved, keeping their "(conflict …)" part.
+fn move_copies(copies: Vec<PathBuf>, old: &Path, new: &Path) {
+    let (ob, nb) = (strip_ext(&file_name(old)), strip_ext(&file_name(new)));
+    let Some(dir) = new.parent() else { return };
+    for c in copies {
+        let n = file_name(&c);
+        if let Some(rest) = n.strip_prefix(&ob) {
+            let to = dir.join(format!("{nb}{rest}"));
+            if fs::rename(&c, &to).is_err() && fs::copy(&c, &to).is_ok() {
+                let _ = fs::remove_file(&c);
+            }
+        }
+    }
 }
 
 /// Rename a note or folder. Returns the new path, or None when the name is taken.
@@ -272,8 +304,10 @@ pub fn rename(p: &Path, new_name: &str) -> Option<PathBuf> {
     if !same_ignoring_case && target.exists() {
         return None;
     }
+    let copies = if p.is_file() { crate::conflicts::copies_of(p) } else { vec![] };
     fs::rename(p, &target).ok()?;
     replace_in_meta(dir, &file_name(p), Some(&file_name(&target)));
+    move_copies(copies, p, &target);
     Some(target)
 }
 
@@ -306,6 +340,7 @@ pub fn move_to(src: &Path, dest: &Path) -> Option<PathBuf> {
     }
     let name = file_name(src);
     let target = if src.is_dir() { unique(dest, &name, "") } else { unique(dest, &strip_ext(&name), ".md") };
+    let copies = if src.is_file() { crate::conflicts::copies_of(src) } else { vec![] };
     if fs::rename(src, &target).is_err() {
         if src.is_dir() {
             copy_dir(src, &target).ok()?;
@@ -316,12 +351,19 @@ pub fn move_to(src: &Path, dest: &Path) -> Option<PathBuf> {
         }
     }
     replace_in_meta(from, &name, None);
+    move_copies(copies, src, &target);
     Some(target)
 }
 
 /// Move to the system trash (recoverable).
 pub fn trash(p: &Path) -> bool {
+    let copies = if p.is_file() { crate::conflicts::copies_of(p) } else { vec![] };
     let ok = trash::delete(p).is_ok();
+    if ok {
+        for c in copies {
+            let _ = trash::delete(&c);
+        }
+    }
     if ok {
         if let Some(dir) = p.parent() {
             replace_in_meta(dir, &file_name(p), None)

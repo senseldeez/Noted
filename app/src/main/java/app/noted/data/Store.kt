@@ -15,6 +15,8 @@ data class Entry(
     /** Folders: names of a few children. */
     val children: List<String> = emptyList(),
     val childCount: Int = 0,
+    /** Notes: a sync conflict copy is waiting to be reviewed. */
+    val conflict: Boolean = false,
 ) {
     val key: String get() = file.absolutePath
     val title: String get() = if (isFolder) file.name else file.name.removeMdExtension()
@@ -68,11 +70,16 @@ object Store {
         return out
     }
 
+    /** Notes and folders, without sync conflict copies of notes that are here too. */
     private fun visibleChildren(dir: File): List<File> =
-        dir.listFiles()?.filter { it.isNote() || it.isVisibleFolder() } ?: emptyList()
+        dir.listFiles()?.filter { (it.isNote() || it.isVisibleFolder()) && !isConflictCopy(it) } ?: emptyList()
+
+    private fun isConflictCopy(f: File): Boolean =
+        f.isFile && Conflicts.originalName(f.name)?.let { File(f.parentFile, it).exists() } == true
 
     /** Pinned items first (in pin order), then new unordered items (newest first), then the manual order. */
     fun list(dir: File): List<Entry> {
+        val (conflicts, _) = Conflicts.resolveIn(dir)
         val meta = readMeta(dir)
         val files = visibleChildren(dir)
         val entries = files.map { f ->
@@ -84,7 +91,10 @@ object Store {
                     childCount = kids.size,
                 )
             } else {
-                Entry(file = f, isFolder = false, pinned = f.name in meta.pinned, modified = f.lastModified(), preview = readHead(f))
+                Entry(
+                    file = f, isFolder = false, pinned = f.name in meta.pinned, modified = f.lastModified(),
+                    preview = readHead(f), conflict = f.name in conflicts,
+                )
             }
         }
         val byName = entries.associateBy { it.file.name }
@@ -166,8 +176,13 @@ object Store {
         val target = if (file.isDirectory) File(dir, clean) else File(dir, clean.removeMdExtension() + ".md")
         if (target == file) return file
         if (target.exists()) return null
+        val copies = if (file.isFile) Conflicts.copiesOf(file) else emptyList()
         if (!file.renameTo(target)) return null
         replaceInMeta(dir, file.name, target.name)
+        // Conflict copies follow their note, keeping their "(conflict …)" part.
+        val oldBase = file.name.removeMdExtension()
+        val newBase = target.name.removeMdExtension()
+        for (c in copies) if (c.name.startsWith(oldBase)) c.renameTo(File(dir, newBase + c.name.substring(oldBase.length)))
         return target
     }
 
@@ -177,6 +192,7 @@ object Store {
         if (file.isDirectory && destDir.absolutePath.startsWith(file.absolutePath + "/")) return null
         val target = if (file.isDirectory) uniqueFile(destDir, file.name, "")
         else uniqueFile(destDir, file.name.removeMdExtension(), ".md")
+        val copies = if (file.isFile) Conflicts.copiesOf(file) else emptyList()
         if (!file.renameTo(target)) {
             // renameTo fails across mount points; fall back to copy + delete.
             try {
@@ -187,11 +203,19 @@ object Store {
             }
         }
         replaceInMeta(src, file.name, null)
+        val oldBase = file.name.removeMdExtension()
+        val newBase = target.name.removeMdExtension()
+        for (c in copies) {
+            if (!c.name.startsWith(oldBase)) continue
+            val to = File(destDir, newBase + c.name.substring(oldBase.length))
+            if (!c.renameTo(to)) try { c.copyTo(to, overwrite = true); c.delete() } catch (_: Exception) {}
+        }
         return target
     }
 
     fun delete(file: File): Boolean {
         val dir = file.parentFile
+        if (file.isFile) Conflicts.copiesOf(file).forEach { it.delete() }
         val ok = if (file.isDirectory) file.deleteRecursively() else file.delete()
         if (ok && dir != null) replaceInMeta(dir, file.name, null)
         return ok
@@ -219,7 +243,7 @@ object Store {
         val bodyHits = mutableListOf<Hit>()
         root.walkTopDown()
             .onEnter { it == root || !it.name.startsWith(".") }
-            .filter { it.isNote() }
+            .filter { it.isNote() && !isConflictCopy(it) }
             .forEach { f ->
                 if (titleHits.size + bodyHits.size >= limit) return@forEach
                 val folder = f.parentFile?.relativeTo(root)?.path ?: ""
