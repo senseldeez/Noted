@@ -9,12 +9,11 @@ Noted is a minimal, pure-black markdown editor. Notes are plain `.md` files in a
 | Android 11+ | `Noted-*-android.apk` |
 
 ### What's new
-- **Move blocks around.** The line you're editing now has a ⋮ handle at the end of its pill (on desktop also on any line you hover). Drag it to move the line, a list item with its sub-items, a heading with its whole section, or a code block; everything else slides out of the way. Tap or click it for Cut, Copy, Duplicate, Move up, Move down and Delete. On desktop Alt+↑/↓ moves the block too.
-- **Live sync.** An open note follows its file on disk, so when a sync app (Google Drive and the like) brings in an edit from another device, it shows up right away, in reading and editing mode. Anything you typed meanwhile is kept.
-- **Copy and paste work** again on desktop, and on Android through a Cut / Copy / Paste / Select all bar above the toolbar whenever text is selected.
-- **Wrapped lines keep their indentation**: a long list item, quote or indented line wraps under its text instead of back at the left edge.
-- A cleaner active-line pill (near-black with a fine outline) and rounded, softer text selection.
-- Double-tap (or double-click) anywhere beside the text in reading mode to start editing there, not just on the words.
+- **Numbered lists stay in order, always.** Numbering was rebuilt from scratch: after any edit (typing, Enter, paste, cut, dragging blocks, indenting) every list you touched is counted 1, 2, 3 from where it starts. Deleting or moving the first item no longer makes a list start at 2, lists you didn't touch are left as written, nested lists count on their own, and Enter in the middle of an item splits it into two.
+- **Sync conflicts clean themselves up.** When a sync app leaves a copy like `Note (conflict 2026-12-03).md`, Noted merges it back into the note and removes the copy. If both devices changed the same lines, the note shows a "Changed on another device too · Review" bar where you pick which version to keep for each clash. Removed copies are backed up inside the app.
+- **Rename by double-clicking** a note's title or a folder's name (double-tap on Android).
+- **Pin folders** from the pin button in their header.
+- **Android:** no more big empty gaps around long list items, and the line you're editing stays above the keyboard.
 
 ### First launch on macOS
 The app is not notarized by Apple. After moving it to Applications, right-click it and choose **Open**, or run:
