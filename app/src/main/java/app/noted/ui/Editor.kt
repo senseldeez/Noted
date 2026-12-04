@@ -245,6 +245,14 @@ class LivePreview(private val active: IntRange, private val folded: Set<String>,
             }
             s = e + 1
         }
+        // Where one paragraph style ends and the next begins, Compose already breaks the line, so
+        // a newline there would add an empty row (the stray big gaps around wrapped list items).
+        // Show those newlines as zero-width spaces instead; offsets stay the same.
+        if (paras.isNotEmpty()) {
+            val edges = HashSet<Int>()
+            for (p in paras) { edges += p.start; edges += p.end }
+            for (k in raw.indices) if (raw[k] == '\n' && (k + 1) in edges) chars[k] = '\u200B'
+        }
         return TransformedText(AnnotatedString(String(chars), base + top, paras), OffsetMapping.Identity)
     }
 

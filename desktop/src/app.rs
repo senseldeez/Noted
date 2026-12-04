@@ -32,6 +32,8 @@ pub enum Action {
     NewFolder(PathBuf),
     Import(PathBuf),
     Rename(PathBuf),
+    /// Rename straight to this name (double-clicking a title).
+    RenameTo(PathBuf, String),
     Move(Vec<PathBuf>),
     MoveTo(Vec<PathBuf>, PathBuf),
     /// Ask before moving to the trash; `true` when deleting the open note.
@@ -260,7 +262,11 @@ impl App {
             }
         }
         if let Some(e) = &mut self.editor {
-            fix(&mut e.path)
+            fix(&mut e.path);
+            // The title shown above the text is the file's name.
+            if e.path == new && new.is_file() {
+                e.title = store::strip_ext(&store::file_name(new));
+            }
         }
         let moved: Vec<PathBuf> = self.folds.keys().filter(|k| k.starts_with(old)).cloned().collect();
         if !moved.is_empty() {
@@ -386,6 +392,16 @@ impl App {
             Action::Rename(p) => {
                 let value = self.tree.find(&p).map(|i| i.name.clone()).unwrap_or_default();
                 self.open_dialog(Dialog::Rename { path: p, value }, now);
+            }
+            Action::RenameTo(p, name) => {
+                self.save_editor();
+                match store::rename(&p, &name) {
+                    Some(new) => {
+                        self.remap(&p, &new);
+                        self.reload();
+                    }
+                    None => self.toast("Something with that name already exists", now),
+                }
             }
             Action::Move(paths) => self.open_dialog(Dialog::Move { paths }, now),
             Action::MoveTo(paths, dest) => {
@@ -754,6 +770,15 @@ impl App {
                     self.open_menu(ui, MenuAt::Below(more), items);
                 }
                 rx -= 48.0;
+                // Pin a folder (not the notes folder itself) to the top of its parent.
+                if *dir != self.root {
+                    let pinned = self.tree.find(dir).map(|i| i.pinned).unwrap_or(false);
+                    let pin_icon = if pinned { Icon::PinFill } else { Icon::Pin };
+                    if ibtn_sized(ui, btn(rx - 22.0), pin_icon, 19.0, if pinned { "Unpin folder" } else { "Pin folder" }, "", false).clicked() {
+                        self.actions.push(Action::Pin(vec![dir.clone()], !pinned));
+                    }
+                    rx -= 48.0;
+                }
                 // Search pill.
                 let narrow = rect.width() < 720.0;
                 let w = if narrow { 44.0 } else { 210.0_f32.max(0.0) };
@@ -868,7 +893,21 @@ impl App {
             let mut job = widgets::simple_job(&name, xbold(size), WHITE, (rx - cx - 8.0).max(10.0), 1);
             job.wrap.overflow_character = Some('…');
             let g = widgets::layout(ui, job);
-            painter.galley(pos2(cx + 4.0, cy - g.size().y / 2.0), g, WHITE);
+            let pos = pos2(cx + 4.0, cy - g.size().y / 2.0);
+            match self.top().clone() {
+                // Double-click a folder's name to rename it (not the notes folder itself).
+                Screen::Folder(dir) if dir != self.root => {
+                    let hit = Rect::from_min_size(pos, g.size());
+                    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(clip));
+                    ui.set_clip_rect(clip);
+                    if let Some(n) = widgets::editable_name(&mut ui, egui::Id::new(("folder-name", &dir)), &name, g, pos, hit, xbold(size), (rx - pos.x - 8.0).max(40.0)) {
+                        self.actions.push(Action::RenameTo(dir, n));
+                    }
+                }
+                _ => {
+                    painter.galley(pos, g, WHITE);
+                }
+            }
         }
     }
 

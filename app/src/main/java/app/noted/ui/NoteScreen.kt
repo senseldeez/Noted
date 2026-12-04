@@ -120,6 +120,11 @@ private fun ConflictBar(onReview: () -> Unit) {
 private fun startsWithH1(src: String): Boolean =
     src.lineSequence().firstOrNull { it.isNotBlank() }?.let { classifyLine(it).let { i -> i.kind == LineKind.HEADING && i.level == 1 } } == true
 
+/** The note's name above its text, when it doesn't start with its own # title. */
+private val TitleStyle = androidx.compose.ui.text.TextStyle(
+    fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp, color = C.White,
+)
+
 @Composable
 fun NoteScreen(vm: AppViewModel, screen: Screen.Note) {
     if (screen.editing) EditScreen(vm, screen.file, screen.cursor) else ReadScreen(vm, screen.file)
@@ -174,11 +179,7 @@ private fun ReadScreen(vm: AppViewModel, file: File) {
                     .padding(start = 30.dp, end = 22.dp, top = 8.dp, bottom = 120.dp),
             ) {
                 if (!startsWithH1(t)) {
-                    Text(
-                        file.name.removeMdExtension(), fontSize = 26.sp, lineHeight = 32.sp,
-                        fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp,
-                        modifier = Modifier.padding(bottom = 14.dp),
-                    )
+                    EditableTitle(file.name.removeMdExtension(), TitleStyle, Modifier.fillMaxWidth().padding(bottom = 14.dp)) { vm.rename(file, it) }
                 }
                 if (t.isBlank()) {
                     Text("Empty note. Tap the pencil to start writing.", fontSize = 13.sp, color = C.Muted)
@@ -245,15 +246,6 @@ private fun EditScreen(vm: AppViewModel, file: File, cursor: Int?) {
         value = v
         delay(50)
         try { focus.requestFocus() } catch (_: Exception) {}
-        if (cursor != null) {
-            // Scroll the caret into view, again once the keyboard has slid up and shrunk the page.
-            repeat(2) {
-                delay(if (it == 0) 30 else 350)
-                val l = editorLayout ?: return@repeat
-                val r = l.getCursorRect(at.coerceIn(0, l.layoutInput.text.length))
-                try { reveal.bringIntoView(r.inflate(48f)) } catch (_: Exception) {}
-            }
-        }
     }
 
     val v = value
@@ -297,6 +289,22 @@ private fun EditScreen(vm: AppViewModel, file: File, cursor: Int?) {
     val toolbar = remember { NotedTextToolbar() }
     val scrollState = rememberScrollState()
     var viewport by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+
+    // Keep the line being edited in sight, above the keyboard: whenever the cursor moves, the
+    // text changes, or the visible area shrinks (the keyboard sliding up), scroll just enough
+    // to show the cursor's line with a little room below it.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val visibleH = viewport?.height
+    LaunchedEffect(v?.selection, v?.text, visibleH, editorLayout == null) {
+        delay(24) // let the new text lay out first
+        val l = editorLayout ?: return@LaunchedEffect
+        val cur = value ?: return@LaunchedEffect
+        val len = l.layoutInput.text.length
+        if (len != cur.text.length) return@LaunchedEffect
+        val r = l.getCursorRect(cur.selection.end.coerceIn(0, len))
+        val room = with(density) { 36.dp.toPx() }
+        try { reveal.bringIntoView(androidx.compose.ui.geometry.Rect(r.left, r.top - room / 2, r.right, r.bottom + room)) } catch (_: Exception) {}
+    }
 
     fun save(then: () -> Unit) {
         val t = value?.text
@@ -347,11 +355,9 @@ private fun EditScreen(vm: AppViewModel, file: File, cursor: Int?) {
                 .padding(start = 30.dp, end = 22.dp, top = 8.dp, bottom = 24.dp),
         ) {
             if (!startsWithH1(v.text)) {
-                Text(
-                    file.name.removeMdExtension(), fontSize = 26.sp, lineHeight = 32.sp,
-                    fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp, color = C.White,
-                    modifier = Modifier.padding(bottom = 14.dp),
-                )
+                EditableTitle(file.name.removeMdExtension(), TitleStyle, Modifier.fillMaxWidth().padding(bottom = 14.dp)) { name ->
+                    save { vm.rename(file, name) }
+                }
             }
             CompositionLocalProvider(LocalTextToolbar provides toolbar) {
                 LiveEditor(

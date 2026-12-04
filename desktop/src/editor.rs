@@ -1295,6 +1295,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let mut post_cursor = cur_now;
     let _ = &mut post_cursor;
     let title = if starts_with_h1(&e.text) { None } else { Some(e.title.clone()) };
+    let mut rename_to: Option<String> = None;
     let mut drop_at: Option<(std::ops::Range<usize>, usize, usize)> = None;
     let mut menu_req: Option<(Rect, usize)> = None;
     let mut handles: Vec<(Rect, usize, Id, f32)> = Vec::new();
@@ -1318,7 +1319,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             tj.sections[0].format.line_height = Some(36.0);
             let g = widgets::layout(ui, tj);
             let (r, _) = ui.allocate_exact_size(vec2(avail, g.size().y), Sense::hover());
-            ui.painter().galley(pos2(x0, r.min.y), g, WHITE);
+            // Double-click the name to rename the note.
+            let hit = Rect::from_min_size(pos2(x0, r.min.y), g.size());
+            if let Some(n) = widgets::editable_name(ui, Id::new(("title-edit", &e.path)), t, g, pos2(x0, r.min.y), hit, xbold(30.0), w) {
+                rename_to = Some(n);
+            }
             ui.add_space(16.0);
         }
 
@@ -2119,6 +2124,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         app.open_bar(ui, MenuAt::Above(hr), items);
     }
 
+    if let Some(n) = rename_to {
+        app.actions.push(crate::app::Action::RenameTo(path.clone(), n));
+    }
     if let Some(k) = fold_toggle {
         let f = app.folds.entry(path).or_default();
         if !f.remove(&k) {

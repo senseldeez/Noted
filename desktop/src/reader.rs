@@ -571,6 +571,7 @@ pub fn show(app: &mut App, ui: &mut Ui, path: PathBuf) {
         spans: Vec::new(),
     };
 
+    let mut rename_to: Option<String> = None;
     egui::ScrollArea::vertical().id_salt(("reader", &path)).auto_shrink([false, false]).show(ui, |ui| {
         let avail = ui.available_width();
         let (left, w) = column(avail);
@@ -589,7 +590,11 @@ pub fn show(app: &mut App, ui: &mut Ui, path: PathBuf) {
             tj.sections[0].format.line_height = Some(36.0);
             let tg = widgets::layout(ui, tj);
             let (tr, _) = ui.allocate_exact_size(vec2(avail, tg.size().y), Sense::hover());
-            ui.painter().galley(pos2(r.x0, tr.min.y), tg, WHITE);
+            // Double-click the name to rename the note.
+            let hit = Rect::from_min_size(pos2(r.x0, tr.min.y), tg.size());
+            if let Some(n) = widgets::editable_name(ui, egui::Id::new(("title-edit", &path)), &item.name, tg, pos2(r.x0, tr.min.y), hit, xbold(30.0), w) {
+                rename_to = Some(n);
+            }
             ui.add_space(16.0);
         }
         if text.trim().is_empty() {
@@ -627,6 +632,9 @@ pub fn show(app: &mut App, ui: &mut Ui, path: PathBuf) {
         ui.add_space(140.0);
     });
 
+    if let Some(n) = rename_to {
+        app.actions.push(Action::RenameTo(path.clone(), n));
+    }
     // Floating pencil.
     if fab(ui, rect, Icon::Edit, "Start editing", "E").clicked() {
         app.actions.push(Action::EditNote(path.clone(), None));
