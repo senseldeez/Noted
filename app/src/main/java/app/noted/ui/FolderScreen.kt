@@ -104,6 +104,9 @@ fun FolderScreen(vm: AppViewModel, dir: File) {
     var addMenu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
     val selEntries = list.orEmpty().filter { it.key in selected }
+    // Whether this folder is pinned in its parent, for the pin button in the header.
+    var dirPinned by remember(dir) { mutableStateOf(false) }
+    LaunchedEffect(dir) { dirPinned = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Store.isPinned(dir) } }
 
     BackHandler(enabled = selecting) { selected = emptySet() }
 
@@ -138,12 +141,23 @@ fun FolderScreen(vm: AppViewModel, dir: File) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (!isRoot) IconBtn(Icons.Back, "Back") { vm.pop() }
-                    Text(
-                        if (isRoot) "Noted" else dir.name,
-                        fontSize = if (isRoot) 28.sp else 21.sp, fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    if (isRoot) {
+                        Text(
+                            "Noted", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.5).sp, maxLines = 1, modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        // Double-tap the folder's name to rename it.
+                        EditableTitle(
+                            dir.name,
+                            androidx.compose.ui.text.TextStyle(fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, color = C.White),
+                            Modifier.weight(1f), maxLines = 1,
+                        ) { vm.rename(dir, it) }
+                        IconBtn(if (dirPinned) Icons.PinFilled else Icons.Pin, if (dirPinned) "Unpin folder" else "Pin folder", size = 18.dp) {
+                            dirPinned = !dirPinned
+                            vm.setPinned(listOf(dir), dirPinned)
+                        }
+                    }
                     IconBtn(Icons.Search, "Search all notes") { vm.push(Screen.Search) }
                     Box {
                         IconBtn(Icons.More, "More") { menu = true }

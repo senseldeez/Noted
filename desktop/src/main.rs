@@ -6,6 +6,7 @@ mod editor;
 mod grid;
 mod hang;
 mod icons;
+mod lists;
 mod md;
 mod reader;
 mod resolve;

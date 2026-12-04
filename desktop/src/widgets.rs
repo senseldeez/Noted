@@ -211,3 +211,44 @@ pub fn rounded_path(r: Rect, rad: f32) -> Vec<egui::Pos2> {
     pts.push(pts[0]);
     pts
 }
+
+/// A note or folder name, painted as `galley` at `pos` (hit area `hit`), that can be renamed in
+/// place: double-click it to edit, Enter or clicking elsewhere keeps the new name, Esc cancels.
+/// Returns the new name the moment it is committed.
+pub fn editable_name(ui: &mut Ui, id: egui::Id, name: &str, galley: std::sync::Arc<egui::Galley>, pos: egui::Pos2, hit: Rect, font: FontId, width: f32) -> Option<String> {
+    let te = id.with("edit");
+    let mut fresh = false;
+    let mut buf = match ui.data(|d| d.get_temp::<String>(id)) {
+        Some(b) => b,
+        None => {
+            let resp = ui.interact(hit, id.with("hit"), Sense::click());
+            if !resp.double_clicked() {
+                ui.painter().galley(pos, galley, WHITE);
+                return None;
+            }
+            // Start editing with the whole name selected.
+            let mut st = egui::text_edit::TextEditState::default();
+            let n = name.chars().count();
+            st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(n))));
+            st.store(ui.ctx(), te);
+            ui.ctx().memory_mut(|m| m.request_focus(te));
+            fresh = true;
+            name.to_string()
+        }
+    };
+    let r = Rect::from_min_size(pos, vec2(width, galley.size().y));
+    let out = ui.put(
+        r,
+        egui::TextEdit::singleline(&mut buf).id(te).font(font).text_color(WHITE).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).desired_width(width),
+    );
+    ui.painter().line_segment([egui::pos2(r.min.x, r.max.y + 2.0), egui::pos2(r.max.x, r.max.y + 2.0)], Stroke::new(2.0, BORDER));
+    if !fresh && (out.lost_focus() || !out.has_focus()) {
+        ui.data_mut(|d| d.remove_temp::<String>(id));
+        let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let t = buf.trim();
+        return (!cancel && !t.is_empty() && t != name).then(|| t.to_string());
+    }
+    ui.data_mut(|d| d.insert_temp(id, buf));
+
+    None
+}

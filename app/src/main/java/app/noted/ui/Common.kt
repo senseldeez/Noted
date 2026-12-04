@@ -1,6 +1,15 @@
 package app.noted.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -174,4 +183,49 @@ fun MoveDialog(root: File, folders: List<File>, exclude: List<File>, onDismiss: 
 @Composable
 fun VStack(gap: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) { content() }
+}
+
+/**
+ * A note or folder name. Double-tap it to edit it in place; Done or tapping elsewhere renames,
+ * Back cancels.
+ */
+@Composable
+fun EditableTitle(name: String, style: TextStyle, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, onRename: (String) -> Unit) {
+    var editing by remember(name) { mutableStateOf(false) }
+    if (!editing) {
+        Text(
+            name, style = style, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+            modifier = modifier
+                .pointerInput(name) { detectTapGestures(onDoubleTap = { editing = true }) }
+                .semantics { onClick(label = "Rename") { editing = true; true } },
+        )
+        return
+    }
+    var value by remember { mutableStateOf(TextFieldValue(name, TextRange(0, name.length))) }
+    val fr = remember { FocusRequester() }
+    var hadFocus by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf(false) }
+    fun finish(save: Boolean) {
+        if (done) return
+        done = true
+        editing = false
+        val t = value.text.trim()
+        if (save && t.isNotEmpty() && t != name) onRename(t)
+    }
+    LaunchedEffect(Unit) { fr.requestFocus() }
+    BackHandler { finish(false) }
+    val line = C.Border
+    BasicTextField(
+        value = value,
+        onValueChange = { value = it.copy(text = it.text.replace("\n", "")) },
+        singleLine = true,
+        textStyle = style.copy(color = C.White),
+        cursorBrush = SolidColor(C.White),
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { finish(true) }),
+        modifier = modifier
+            .focusRequester(fr)
+            .onFocusChanged { if (it.isFocused) hadFocus = true else if (hadFocus) finish(true) }
+            .drawBehind { drawLine(line, Offset(0f, size.height), Offset(size.width, size.height), 2.dp.toPx()) },
+    )
 }

@@ -166,6 +166,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 for (i in stack.indices) {
                     val s = stack[i]
                     if (s is Screen.Note && s.file == file) stack[i] = s.copy(file = r)
+                    if (s is Screen.Folder && s.dir == file) stack[i] = s.copy(dir = r)
                 }
             }
             onDone(r)

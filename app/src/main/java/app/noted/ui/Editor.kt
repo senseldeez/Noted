@@ -245,6 +245,14 @@ class LivePreview(private val active: IntRange, private val folded: Set<String>,
             }
             s = e + 1
         }
+        // Where one paragraph style ends and the next begins, Compose already breaks the line, so
+        // a newline there would add an empty row (the stray big gaps around wrapped list items).
+        // Show those newlines as zero-width spaces instead; offsets stay the same.
+        if (paras.isNotEmpty()) {
+            val edges = HashSet<Int>()
+            for (p in paras) { edges += p.start; edges += p.end }
+            for (k in raw.indices) if (raw[k] == '\n' && (k + 1) in edges) chars[k] = '\u200B'
+        }
         return TransformedText(AnnotatedString(String(chars), base + top, paras), OffsetMapping.Identity)
     }
 
@@ -291,13 +299,14 @@ private fun decorations(raw: String, active: IntRange, folded: Set<String>): Lis
 /** What the block menu (the ⋮ handle) can do. */
 enum class BlockOp { CUT, COPY, PASTE, DUPLICATE, UP, DOWN, DELETE }
 
-/** Apply a block-menu action to the block holding line [line]. Returns the new value, or null. */
+/** Apply a block-menu action to the block holding line [line]. Returns the new value, or null. Lists are renumbered where every edit goes through. */
 fun applyBlockOp(v: TextFieldValue, line: Int, op: BlockOp, folded: Set<String>, clip: String = "", copy: (String) -> Unit): TextFieldValue? =
-    blockOpRaw(v, line, op, folded, clip, copy)?.let(::withListsRenumbered)
+    blockOpRaw(v, line, op, folded, clip, copy)
 
-/** [v] with its numbered lists counted again after blocks moved around. */
-fun withListsRenumbered(v: TextFieldValue): TextFieldValue {
-    val (t, a, b) = renumbered(v.text, v.selection.start, v.selection.end)
+
+/** [v], an edit of [before], with the numbered lists the edit touched counted again (see Lists.kt). */
+fun withListsRenumbered(before: String, v: TextFieldValue): TextFieldValue {
+    val (t, a, b) = renumberAfterEdit(before, v.text, v.selection.start, v.selection.end)
     return if (t == v.text) v else TextFieldValue(t, TextRange(a, b))
 }
 
@@ -526,7 +535,7 @@ fun LiveEditor(
         val v = latest
         val ls = v.text.split('\n')
         val m = moveBlock(ls, dd.block, dd.units, gap)
-        onValueChange(withListsRenumbered(TextFieldValue(m.text, TextRange(remapOffset(ls, m.order, v.selection.start), remapOffset(ls, m.order, v.selection.end)))))
+        onValueChange(TextFieldValue(m.text, TextRange(remapOffset(ls, m.order, v.selection.start), remapOffset(ls, m.order, v.selection.end))))
     }
 
     Box(
@@ -818,8 +827,9 @@ object Ops {
         if (n.substring(0, at) != o.substring(0, at)) return new
         val lb = lineBounds(o, at)
         val line = o.substring(lb.first, lb.last)
-        if (at != lb.last) return new // only when pressing Enter at the end of a line
         val info = classifyLine(line)
+        // Enter before the item's text just pushes the line down; anywhere in the text splits the item.
+        if (at - lb.first < info.prefixEnd) return new
         val content = if (info.prefixEnd <= line.length) line.substring(info.prefixEnd) else ""
         val prefix: String = when (info.kind) {
             LineKind.BULLET -> line.substring(0, info.prefixEnd).let { if (it.endsWith(" ")) it else "$it " }
@@ -836,7 +846,9 @@ object Ops {
             val t = o.substring(0, lb.first) + o.substring(lb.last)
             return TextFieldValue(t, TextRange(lb.first))
         }
-        val t = n.substring(0, at + 1) + prefix + n.substring(at + 1)
+        // The text after the cursor moves to the new item, without the space it started with.
+        val tail = o.substring(at, lb.last).trimStart(' ', '\t')
+        val t = o.substring(0, at) + "\n" + prefix + tail + o.substring(lb.last)
         return TextFieldValue(t, TextRange(at + 1 + prefix.length))
     }
 

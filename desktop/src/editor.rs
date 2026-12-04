@@ -3,6 +3,7 @@
 use crate::app::{Action, App};
 use crate::icons::{self, Icon};
 use crate::blocks;
+use crate::lists;
 use crate::md::{self, Block};
 use crate::reader::{self, format_for};
 use crate::store::{self, Item};
@@ -181,9 +182,9 @@ impl Editor {
     }
 
     /// Replace the whole text as one undo step, with the cursor at `cursor`.
-    /// Numbered lists are counted again first. Returns where the cursor ended up.
+    /// The numbered lists the change touched are counted again first. Returns where the cursor ended up.
     fn replace_text(&mut self, ctx: &egui::Context, text: String, cursor: (usize, usize)) -> (usize, usize) {
-        let (text, cursor) = blocks::renumbered(&text, cursor);
+        let (text, cursor) = lists::renumber_after_edit(&self.text, &text, cursor);
         if text == self.text {
             return cursor;
         }
@@ -595,9 +596,10 @@ fn enter_continues(text: &mut String, at: usize) -> Option<usize> {
         text.replace_range(ls..le, "");
         return Some(char_at(text, ls));
     }
-    let ins = format!("\n{next}");
-    text.insert_str(b, &ins);
-    Some(at + ins.chars().count())
+    // The text after the cursor moves to the new item, without the space it started with.
+    let tail = text[b..le].len() - text[b..le].trim_start_matches([' ', '\t']).len();
+    text.replace_range(b..b + tail, &format!("\n{next}"));
+    Some(at + 1 + next.chars().count())
 }
 
 /* ---------- slash menu ---------- */
@@ -1293,6 +1295,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let mut post_cursor = cur_now;
     let _ = &mut post_cursor;
     let title = if starts_with_h1(&e.text) { None } else { Some(e.title.clone()) };
+    let mut rename_to: Option<String> = None;
     let mut drop_at: Option<(std::ops::Range<usize>, usize, usize)> = None;
     let mut menu_req: Option<(Rect, usize)> = None;
     let mut handles: Vec<(Rect, usize, Id, f32)> = Vec::new();
@@ -1316,7 +1319,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             tj.sections[0].format.line_height = Some(36.0);
             let g = widgets::layout(ui, tj);
             let (r, _) = ui.allocate_exact_size(vec2(avail, g.size().y), Sense::hover());
-            ui.painter().galley(pos2(x0, r.min.y), g, WHITE);
+            // Double-click the name to rename the note.
+            let hit = Rect::from_min_size(pos2(x0, r.min.y), g.size());
+            if let Some(n) = widgets::editable_name(ui, Id::new(("title-edit", &e.path)), t, g, pos2(x0, r.min.y), hit, xbold(30.0), w) {
+                rename_to = Some(n);
+            }
             ui.add_space(16.0);
         }
 
@@ -2071,10 +2078,19 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     }
 
     // Undo history: one step per pause in typing, per word, and per command.
-    let end_sel = egui::text_edit::TextEditState::load(&ctx, id)
+    let mut end_sel = egui::text_edit::TextEditState::load(&ctx, id)
         .and_then(|s| s.cursor.char_range())
         .map(|r| (r.secondary.index.0, r.primary.index.0))
         .unwrap_or((post_cursor, post_cursor));
+    // Every edit keeps the numbered lists it touched counted in order (see lists.rs).
+    if e.text != e.snap.text {
+        let (t, sel) = lists::renumber_after_edit(&e.snap.text, &e.text, end_sel);
+        if t != e.text {
+            e.text = t;
+            set_cursor(&ctx, id, sel.0, sel.1);
+            end_sel = sel;
+        }
+    }
     if e.text != e.snap.text {
         let pc = end_sel.1;
         let ws = pc > 0 && e.text.chars().nth(pc - 1).map(|c| c.is_whitespace()).unwrap_or(false);
@@ -2108,6 +2124,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         app.open_bar(ui, MenuAt::Above(hr), items);
     }
 
+    if let Some(n) = rename_to {
+        app.actions.push(crate::app::Action::RenameTo(path.clone(), n));
+    }
     if let Some(k) = fold_toggle {
         let f = app.folds.entry(path).or_default();
         if !f.remove(&k) {
@@ -2157,6 +2176,12 @@ mod tests {
         let mut t = "9. x".to_string();
         enter_continues(&mut t, 4);
         assert_eq!(t, "9. x\n10. ");
+        // Enter inside an item's text splits it; before the marker it does nothing special.
+        let mut t = "1. hello world\n2. b".to_string();
+        assert_eq!(enter_continues(&mut t, 8), Some(12));
+        assert_eq!(t, "1. hello\n2. world\n2. b");
+        let mut t = "1. a".to_string();
+        assert_eq!(enter_continues(&mut t, 0), None);
     }
     #[test]
     fn menu() {
